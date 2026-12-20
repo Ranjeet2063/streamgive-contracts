@@ -139,6 +139,24 @@ stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWOR
   -- renew_ngo --ngo_owner "$NGO_ADDRESS"
 ```
 
+## List registered NGOs
+
+Read the total count or paginate registered NGO owner addresses from `ngo-registry` (read-only simulations; no transaction fee required):
+
+```bash
+# Total registered NGOs
+stellar contract invoke --id "$REGISTRY_ID" --network "$NETWORK" \
+  -- ngo_count
+
+# Paginated list of NGO owner addresses (start, limit)
+stellar contract invoke --id "$REGISTRY_ID" --network "$NETWORK" \
+  -- list_ngos --start 0 --limit 20
+
+# Paginated response including page metadata
+stellar contract invoke --id "$REGISTRY_ID" --network "$NETWORK" \
+  -- list_ngos_page --start 0 --limit 20
+```
+
 ## Create a stream
 
 The donor identity signs and funds the stream. `deposit` is in the token's
