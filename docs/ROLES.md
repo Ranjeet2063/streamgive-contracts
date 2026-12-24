@@ -76,6 +76,7 @@ for what works while the vault is paused, and the
 | `set_memo` | Donor | The stream's donor. Rejected on a cancelled stream. |
 | `reduce_balance` | Donor | The stream's donor. Returns unspent balance while keeping the stream active. |
 | `top_up` | Donor | The stream's donor. |
+| `reduce_balance` | Donor | The stream's donor. |
 | `modify_rate` | Donor | The stream's donor. |
 | `reduce_balance` | Donor | The stream's donor. Withdraws uncommitted balance back to the donor without cancelling the stream. |
 | `transfer_stream` | Donor | The stream's donor. |

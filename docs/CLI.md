@@ -103,22 +103,19 @@ stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWOR
   -- approve_ngo --approver "$ADMIN_ADDRESS" --ngo_owner "$NGO_ADDRESS"
 ```
 
-## Reject or revoke an NGO
+## Pause or resume NGO registrations
 
-The admin or a listed registry approver signs. Set `--source` to that
-approver's identity and pass the same address to `--approver`.
-
-`reject_ngo` declines an unverified application, removes its registry entry so
-the NGO can apply again, and records the opaque `--reason_code` in the emitted
-event. `revoke_ngo` reverses an approval, leaving the entry registered but
-unverified:
+Only the registry admin signs these calls. Pausing blocks new `register` calls
+while all other registry operations continue to work. Registrations must be
+paused before `resume_registrations` is called; resuming reopens new
+applications.
 
 ```sh
 stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- reject_ngo --approver "$ADMIN_ADDRESS" --ngo_owner "$NGO_ADDRESS" --reason_code 3
+  -- pause_registrations
 
 stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- revoke_ngo --approver "$ADMIN_ADDRESS" --ngo_owner "$NGO_ADDRESS"
+  -- resume_registrations
 ```
 
 ## Set and renew verification expiry
@@ -137,6 +134,26 @@ stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWOR
 
 stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
   -- renew_ngo --ngo_owner "$NGO_ADDRESS"
+```
+
+## Edit an NGO profile
+
+The registered NGO owner must sign these updates (`--source "$NGO"` matching
+`--owner "$NGO_ADDRESS"`). `set_categories` takes a `u32` bitmask of category
+flags (for example `3` for health + education) and can only be called while the
+NGO is unverified. `set_metadata_uri` and `set_country_code` take optional
+strings (pass an ISO 3166-1 alpha-2 code such as `NG`, or omit the optional
+flag to clear the value):
+
+```sh
+stellar contract invoke --id "$REGISTRY_ID" --source "$NGO" --network "$NETWORK" \
+  -- set_metadata_uri --owner "$NGO_ADDRESS" --metadata_uri "https://example.org/about"
+
+stellar contract invoke --id "$REGISTRY_ID" --source "$NGO" --network "$NETWORK" \
+  -- set_categories --owner "$NGO_ADDRESS" --categories 3
+
+stellar contract invoke --id "$REGISTRY_ID" --source "$NGO" --network "$NETWORK" \
+  -- set_country_code --owner "$NGO_ADDRESS" --code "NG"
 ```
 
 ## List registered NGOs
@@ -202,43 +219,10 @@ stellar contract invoke --id "$VAULT_ID" --source "$NGO" --network "$NETWORK" \
   -- withdraw --stream_id 0
 ```
 
-## Manage a donor's stream
-
-The stream's donor must sign each of these calls; the NGO cannot top up,
-change the rate, or cancel a stream. Replace `0` with the stream ID returned
-by `create_stream`.
-
-`top_up` adds funds to the stream. `amount` is in the token's smallest units
-and must meet the vault's minimum deposit; anything already accrued settles
-to the NGO first:
-
-```sh
-stellar contract invoke --id "$VAULT_ID" --source "$DONOR" --network "$NETWORK" \
-  -- top_up --stream_id 0 --amount 50000000
-```
-
-`modify_rate` changes the per-second rate. Accrued funds settle at the old
-rate first, and `new_rate` is in the token's smallest units per second. A
-rate increase also requires the stream's NGO to still be verified when a
-registry is configured:
-
-```sh
-stellar contract invoke --id "$VAULT_ID" --source "$DONOR" --network "$NETWORK" \
-  -- modify_rate --stream_id 0 --new_rate 2000
-```
-
-`cancel_stream` settles accrued funds to the NGO, refunds the unspent balance
-to the donor, and closes the stream permanently:
-
-```sh
-stellar contract invoke --id "$VAULT_ID" --source "$DONOR" --network "$NETWORK" \
-  -- cancel_stream --stream_id 0
-```
-
 ## Keep storage alive
 
-`bump_stream_ttl` bumps a stream's persistent-storage TTL in `donation-vault`,
-and `bump_ngo_ttl` bumps a registered NGO entry's storage TTL in `ngo-registry`.
+`extend_stream` bumps a stream's persistent-storage TTL in `donation-vault`,
+and `touch_ngo` bumps a registered NGO entry's storage TTL in `ngo-registry`.
 Neither call changes contract state or requires contract authorization, so
 anyone can submit them: `--source` only needs to be any funded identity to
 sign and pay the transaction fee (here `$DONOR` is used as an example).
@@ -246,10 +230,32 @@ Replace `0` with the stream ID to extend.
 
 ```sh
 stellar contract invoke --id "$VAULT_ID" --source "$DONOR" --network "$NETWORK" \
-  -- bump_stream_ttl --stream_id 0
+  -- extend_stream --stream_id 0
 
 stellar contract invoke --id "$REGISTRY_ID" --source "$DONOR" --network "$NETWORK" \
-  -- bump_ngo_ttl --owner "$NGO_ADDRESS"
+  -- touch_ngo --owner "$NGO_ADDRESS"
+```
+
+## Set or read an NGO payout address
+
+An NGO can redirect future withdrawals to a separate payout address. The NGO
+identity (`--source "$NGO"` matching `--ngo "$NGO_ADDRESS"`) must sign
+`set_payout_address`. Replace `REPLACE_WITH_PAYOUT_ADDRESS` with the destination
+`G...` address:
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$NGO" --network "$NETWORK" \
+  -- set_payout_address --ngo "$NGO_ADDRESS" --payout_address "REPLACE_WITH_PAYOUT_ADDRESS"
+```
+
+`payout_address` is a read-only view that returns the configured payout address
+(or `null` if none is set). It requires no authorization, so no account must
+sign; `--source` only provides the transaction source for simulation, and
+`--send=no` prevents submitting a transaction:
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$NGO" --network "$NETWORK" --send=no \
+  -- payout_address --ngo "$NGO_ADDRESS"
 ```
 
 ## Pause or resume the vault
@@ -264,11 +270,27 @@ stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" 
   -- unpause
 ```
 
+## Read vault configuration
+
+`get_config` returns all vault configuration parameters and cumulative totals in
+one call, and `paused` returns whether the vault is currently paused. Both are
+read-only views: neither requires authorization, so no account must sign. The
+`--source` identity only provides the transaction source for simulation, and
+`--send=no` prevents the CLI from submitting a transaction:
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" --send=no \
+  -- get_config
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" --send=no \
+  -- paused
+```
+
 ## Change vault configuration
 
-Configuration changes require the vault admin. Set a treasury before setting a
-non-zero fee; fees are in basis points (100 bps = 1% and the maximum is
-1,000 bps).
+Configuration changes require the vault admin to sign (`--source "$ADMIN"`).
+Set a treasury before setting a non-zero fee; fees are in basis points
+(100 bps = 1% and the maximum is 1,000 bps).
 
 ```sh
 stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
@@ -281,8 +303,18 @@ stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" 
   -- set_min_deposit --min_deposit 1000000
 
 stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- set_registry --registry "$REGISTRY_ID"
+  -- set_cancel_grace_ledgers --grace_ledgers 17280
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_max_streams_per_donor --limit 10
 ```
+
+`set_min_deposit` is in the token's smallest units. `set_cancel_grace_ledgers`
+sets the cancellation grace window in ledgers (for example `17280` is roughly
+one day), and `set_max_streams_per_donor` caps active streams per donor. To
+check a function's argument names for your installed CLI version, append
+`--help` after its name, for example `-- set_fee_bps --help`. For simulation
+without submitting, add `--send=no` before `--`.
 
 ## Transfer the admin role
 
@@ -313,40 +345,58 @@ stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWOR
   -- cancel_admin_proposal
 ```
 
-`set_min_deposit` is in the token's smallest units. To check a function's
-argument names for your installed CLI version, append `--help` after its name,
-for example `-- set_fee_bps --help`. For simulation without submitting, add
-`--send=no` before `--`.
+## Set per-token fees
 
-## Timelocked contract upgrades
-
-Only the contract admin can propose, execute, or cancel an upgrade. Set
-`--source` to the admin identity. `propose_upgrade` records the replacement
-Wasm hash as pending; `execute_upgrade` succeeds once the configured
-`upgrade_delay` has elapsed, and `cancel_upgrade` withdraws a pending proposal
-without upgrading.
-
-Both contracts expose the same upgrade flow. Use `$VAULT_ID` for
-`donation-vault` or `$REGISTRY_ID` for `ngo-registry`:
+Only the vault admin signs `set_token_fee_bps` and `clear_token_fee_bps`. The
+override is in basis points, capped at 1,000, and a non-zero value requires a
+configured treasury. Clearing it makes `$TOKEN_ID` fall back to the global
+fee. `token_fee_bps` is a read-only view of the effective fee and requires no
+signature; `--send=no` simulates it without submitting a transaction.
 
 ```sh
 stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- propose_upgrade --new_wasm_hash "$NEW_WASM_HASH"
+  -- set_token_fee_bps --token "$TOKEN_ID" --fee_bps 100
 
 stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- execute_upgrade
+  -- clear_token_fee_bps --token "$TOKEN_ID"
+
+stellar contract invoke --id "$VAULT_ID" --source "$DONOR" --network "$NETWORK" --send=no \
+  -- token_fee_bps --token "$TOKEN_ID"
+```
+
+## Set stream limits
+
+Only the vault admin can set these limits. They are off until configured:
+`set_max_rate` caps the per-second rate used by `create_stream` and
+`modify_rate`, `set_min_duration` sets the shortest allowed time to depletion
+in seconds (`0` disables the check), and `set_max_deposit_per_stream` caps a
+stream's initial deposit and post-top-up balance. Rate and deposit caps must be
+positive.
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_max_rate --max_rate 1000
 
 stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- cancel_upgrade
+  -- set_min_duration --min_duration 60
 
-stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- propose_upgrade --new_wasm_hash "$NEW_WASM_HASH"
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_max_deposit_per_stream --max_deposit 100000000
+```
 
-stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- execute_upgrade
+## Link or unlink the NGO registry
 
-stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- cancel_upgrade
+Only the vault admin can set or clear the registry. `set_registry` checks that
+the address responds like an `ngo-registry` contract and keeps the previous
+registry if the check fails. Clearing the registry disables NGO verification
+for subsequent streams.
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_registry --registry "$REGISTRY_ID"
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- clear_registry
 ```
 
 ## Transfer an NGO to a new owner

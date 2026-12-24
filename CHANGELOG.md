@@ -20,6 +20,11 @@ This project does not yet follow a formal versioning scheme — each contract's
 - `donation-vault`: `set_memo` now returns early without writing the stream or
   emitting `memoset` when the new memo equals the current one, matching
   `set_categories` and `set_country_code`. See issue #643.
+- `donation-vault`: repeated closeout calls to `cancel_stream`,
+  `cancel_streams`, and `rescue_stream` now return `StreamAlreadyCancelled`
+  (code 49), while operations blocked by a cancelled stream continue to return
+  `StreamCancelled` (code 15). Repairs the duplicate import and registry
+  interface fragments left by merges. See issues #467 and #468.
 - `ngo-registry`: restore the build. Merges had dropped the definitions behind the
   timelocked upgrade, owner transfer, category tags and unique names; they are back,
   with the error codes that collided on 16 renumbered after `RegistrationsPaused`:
@@ -42,6 +47,10 @@ This project does not yet follow a formal versioning scheme — each contract's
 - CI: raise the wasm size budgets to 104 KiB (`ngo_registry`) and 176 KiB
   (`donation_vault`). Both contracts had grown past their limits while the build was
   broken and the check never ran.
+- `ngo-registry`, `donation-vault`: move the remaining `set_country_code`, NGO
+  owner transfer, `owner_by_name`, TTL, and `reduce_balance` tests into the
+  compiled test suites so they run under `cargo test`. Closes #583, #584, #585
+  and #586.
 
 ### Changed
 
@@ -52,6 +61,13 @@ This project does not yet follow a formal versioning scheme — each contract's
   `DataKey::StreamV2(u64)` layout on first access, so no manual migration call
   is required. Integrators decoding `Stream` must remove the `cancelled` field
   and use `status`. See issue #466.
+- `donation-vault`: event types now live in `src/events.rs` and are re-exported
+  from the crate root with unchanged topics, fields, and ordering. See issue #468.
+- Documentation: add a `Limitations and non-goals` section to `README.md` and an
+  integrator FAQ at `docs/FAQ.md`. See issues #464 and #465.
+- `donation-vault`: single-stream donor entry points share donor authorization and
+  cancellation checks through `require_stream_donor`, and contract tests use shared
+  named constants for common amounts, rates, durations, and timestamps (#469, #470).
 - `ngo-registry`: split the 4,500-line `src/test.rs` into `src/tests/` modules for
   registration, verification, admin and paging, with shared fixtures in
   `tests/helpers.rs`. Same 244 tests; no behaviour change. See issue #395.
